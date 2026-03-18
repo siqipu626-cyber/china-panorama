@@ -1,30 +1,38 @@
 import { NextResponse } from 'next/server'
 
-export async function POST(request) {
+export async function GET(request) {
+  const { searchParams } = new URL(request.url)
+  const query = searchParams.get('q')
+  if (!query) return NextResponse.json({ url: null })
+
+  // 1. Try Wikipedia article thumbnail
   try {
-    const body = await request.json()
-    const apiKey = process.env.ANTHROPIC_API_KEY
+    const res = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(query)}&prop=pageimages&pithumbsize=400&format=json&origin=*`
+    )
+    const data = await res.json()
+    const pages = Object.values(data?.query?.pages || {})
+    const thumb = pages[0]?.thumbnail?.source
+    if (thumb) return NextResponse.json({ url: thumb })
+  } catch {}
 
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'ANTHROPIC_API_KEY environment variable is not set.' },
-        { status: 500 }
+  // 2. Try Commons file search
+  try {
+    const searchRes = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query + ' china')}&srnamespace=6&srlimit=5&format=json&origin=*`
+    )
+    const searchData = await searchRes.json()
+    const titles = searchData?.query?.search?.map((r) => r.title) || []
+    for (const title of titles) {
+      const imgRes = await fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=imageinfo&iiprop=url|mime&iiurlwidth=400&format=json&origin=*`
       )
+      const imgData = await imgRes.json()
+      const pages = Object.values(imgData?.query?.pages || {})
+      const url = pages[0]?.imageinfo?.[0]?.url
+      if (url && /\.(jpg|jpeg|png|webp)/i.test(url)) return NextResponse.json({ url })
     }
+  } catch {}
 
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify(body),
-    })
-
-    const data = await response.json()
-    return NextResponse.json(data, { status: response.status })
-  } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 })
-  }
+  return NextResponse.json({ url: null })
 }
